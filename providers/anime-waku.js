@@ -84,30 +84,59 @@ function _episodeLinks(html) {
   return out;
 }
 
+
 function _cardItems(html) {
   var out = [], seen = {};
-  var re = /<a\b([^>]*?)href=["']([^"']*\/ep\/\d+\/?[^"']*)["']([^>]*)>([\s\S]*?)<\/a>/gi;
+  var re = /<a\b([^>]*?)href=["']([^"']+)["']([^>]*)>([\s\S]*?)<\/a>/gi;
   var m;
+
   while ((m = re.exec(String(html || ''))) !== null) {
     var url = _absolute(m[2]);
-    var id = _episodeId(url);
-    if (!id || seen[id]) continue;
-    var chunk = m[0];
-    var title = (chunk.match(/<img\b[^>]*alt=["']([^"']+)["']/i) || [])[1]
-      || (chunk.match(/title=["']([^"']+)["']/i) || [])[1]
-      || _decode(m[4]);
-    var cover = (chunk.match(/<img\b[^>]*(?:src|data-src)=["']([^"']+)["']/i) || [])[1] || null;
-    seen[id] = true;
+
+    // เลือกเฉพาะหน้ารายละเอียดอนิเมะ
+    if (!/\/anime\/[^/?#]+/i.test(url)) continue;
+    if (seen[url]) continue;
+
+    var chunk = m[4] || '';
+    var img = (chunk.match(/<img\b[^>]*>/i) || [])[0] || '';
+
+    function attr(name) {
+      var r = new RegExp(
+        '\\b' + name + '\\s*=\\s*["\\']([^"\\']+)["\\']',
+        'i'
+      );
+      var v = img.match(r);
+      return v ? v[1] : '';
+    }
+
+    var title =
+      attr('alt') ||
+      attr('title') ||
+      (m[1] + ' ' + m[3]).match(/title=["']([^"']+)["']/i)?.[1] ||
+      _decode(chunk);
+
+    var cover =
+      attr('data-src') ||
+      attr('data-lazy-src') ||
+      attr('data-original') ||
+      attr('src');
+
+    title = _decode(title);
+    if (!title || !img) continue;
+
+    seen[url] = true;
+
     out.push({
-      id: id,
-      title: _decode(title),
-      englishTitle: _decode(title),
+      id: url,
+      title: title,
+      englishTitle: title,
       url: url,
       cover: cover ? _absolute(cover) : null,
       type: 'anime',
       sourceId: SOURCE_ID
     });
   }
+
   return out;
 }
 
