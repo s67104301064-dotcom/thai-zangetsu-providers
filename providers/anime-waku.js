@@ -1,17 +1,11 @@
-// Anime-Waku — Zangetsu anime provider
-// Version: 0.1.0
-//
-// Catalogue adapter only. The public episode page confirms episode links and
-// player labels, but this implementation intentionally does not extract or
-// resolve embedded video streams. getVideoSources() returns [] until a
-// publisher-authorized playback endpoint is available.
-//
-// Zangetsu provider contract: getInfo, getHome, search, getDetail,
-// getEpisodes, getVideoSources.
 
 var SOURCE_ID = (typeof __SOURCE_ID !== 'undefined' && __SOURCE_ID)
   ? String(__SOURCE_ID) : 'anime-waku';
+
 var SITE = 'https://anime-waku.com';
+var VERSION = '1.1.0';
+
+var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36';
 
 function getInfo() {
   return {
@@ -20,204 +14,262 @@ function getInfo() {
     baseUrl: SITE,
     logo: SITE + '/favicon.ico',
     type: 'anime',
-    version: '0.1.0'
+    version: VERSION
   };
 }
 
-function _get(url, ref) {
+function _get(url) {
   return fetch(url, {
     headers: {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36',
-      'Referer': ref || SITE + '/'
-    },
-    timeoutMs: 15000
+      'User-Agent': UA,
+      'Referer': SITE + '/'
+    }
   }).then(function (r) {
-    return r && typeof r.body === 'string' ? r.body : '';
+    return r.body || '';
   }).catch(function () {
     return '';
   });
 }
 
-function _decode(s) {
-  var v = String(s || '');
-  try {
-    return htmlText(v.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
-  } catch (e) {
-    return v.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
-      .replace(/&amp;/g, '&').replace(/&quot;/g, '"')
-      .replace(/&#039;/g, "'").replace(/&nbsp;/g, ' ');
-  }
+function _text(s) {
+  return htmlText(String(s || '').replace(/<[^>]*>/g, ''))
+    .replace(/^\s+|\s+$/g, '');
 }
 
 function _absolute(url) {
   var u = String(url || '').trim();
-  if (!u) return '';
-  if (/^https?:\/\//i.test(u)) return u;
+
+  if (!u) return null;
   if (u.indexOf('//') === 0) return 'https:' + u;
+  if (u.indexOf('http://') === 0 || u.indexOf('https://') === 0) return u;
   if (u.charAt(0) === '/') return SITE + u;
+
   return SITE + '/' + u;
 }
 
-function _episodeId(url) {
-  var m = String(url || '').match(/\/ep\/(\d+)\/?/i);
-  return m ? m[1] : null;
+function _attribute(s, name) {
+  var re = new RegExp(name + '=["\\x27]([^"\\x27]*)["\\x27]', 'i');
+  var m = String(s || '').match(re);
+  return m ? m[1] : '';
 }
 
-function _episodeLinks(html) {
-  var out = [], seen = {};
-  var re = /<a\b([^>]*?)href=["']([^"']*\/ep\/\d+\/?[^"']*)["']([^>]*)>([\s\S]*?)<\/a>/gi;
-  var m;
-  while ((m = re.exec(String(html || ''))) !== null) {
-    var href = _absolute(m[2]);
-    var id = _episodeId(href);
-    if (!id || seen[id]) continue;
-    var title = _decode(m[4] || m[1] || m[3]);
-    if (!title) title = 'ตอน ' + (out.length + 1);
-    seen[id] = true;
-    out.push({
-      id: id,
-      number: out.length + 1,
-      title: title,
-      url: href
-    });
-  }
-  return out;
-}
+// --------------------------------------------------
+// ANIME CARDS
+// --------------------------------------------------
 
-
-function _cardItems(html) {
-  var out = [], seen = {};
-  var re = /<a\b([^>]*?)href=["']([^"']+)["']([^>]*)>([\s\S]*?)<\/a>/gi;
+function _cards(html) {
+  var output = [];
+  var seen = {};
+  var re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
   var m;
 
   while ((m = re.exec(String(html || ''))) !== null) {
-    var url = _absolute(m[2]);
+    var attrs = m[1] || '';
+    var body = m[2] || '';
 
-    // เลือกเฉพาะหน้ารายละเอียดอนิเมะ
-    if (!/\/anime\/[^/?#]+/i.test(url)) continue;
-    if (seen[url]) continue;
+    var href = _attribute(attrs, 'href');
 
-    var chunk = m[4] || '';
-    var img = (chunk.match(/<img\b[^>]*>/i) || [])[0] || '';
+    if (!href) continue;
 
-    function attr(name) {
-      var r = new RegExp(
-        '\\b' + name + '\\s*=\\s*["\\']([^"\\']+)["\\']',
-        'i'
-      );
-      var v = img.match(r);
-      return v ? v[1] : '';
-    }
+    href = _absolute(href);
+
+    if (href.indexOf(SITE + '/') !== 0) continue;
+    if (href.indexOf('/anime/') < 0) continue;
+    if (seen[href]) continue;
+
+    var imgMatch = body.match(/<img\b[^>]*>/i);
+
+    if (!imgMatch) continue;
+
+    var img = imgMatch[0];
 
     var title =
-      attr('alt') ||
-      attr('title') ||
-      (m[1] + ' ' + m[3]).match(/title=["']([^"']+)["']/i)?.[1] ||
-      _decode(chunk);
+      _attribute(img, 'alt') ||
+      _attribute(img, 'title');
 
     var cover =
-      attr('data-src') ||
-      attr('data-lazy-src') ||
-      attr('data-original') ||
-      attr('src');
+      _attribute(img, 'data-lazy-src') ||
+      _attribute(img, 'data-src') ||
+      _attribute(img, 'data-original') ||
+      _attribute(img, 'src');
 
-    title = _decode(title);
-    if (!title || !img) continue;
+    title = _text(title);
+    cover = _absolute(cover);
 
-    seen[url] = true;
+    if (!title || !cover) continue;
 
-    out.push({
-      id: url,
+    seen[href] = true;
+
+    output.push({
+      id: href,
       title: title,
       englishTitle: title,
-      url: url,
-      cover: cover ? _absolute(cover) : null,
+      url: href,
+      cover: cover,
       type: 'anime',
       sourceId: SOURCE_ID
     });
   }
 
-  return out;
+  return output;
 }
 
-// The live site has Thai-sub and Thai-dub navigation. The exact listing routes
-// are not assumed here; the homepage is used until a stable public route is
-// confirmed.
+// --------------------------------------------------
+// LIST
+// --------------------------------------------------
+
+function _list(path) {
+  return _get(SITE + path).then(function (html) {
+    return _cards(html);
+  });
+}
+
+// --------------------------------------------------
+// HOME
+// --------------------------------------------------
+
 function getHome(opts) {
-  return _get(SITE + '/', SITE + '/').then(function (html) {
-    var items = _cardItems(html);
-    return items.length ? [{ title: 'อนิเมะล่าสุด', items: items }] : [];
-  });
-}
+  return Promise.all([
+    _list('/anime/'),
+    _list('/trending/'),
+    _list('/'),
+    _list('/genre/action/'),
+    _list('/genre/adventure/'),
+    _list('/genre/comedy/'),
+    _list('/genre/fantasy/'),
+    _list('/genre/romance/')
+  ]).then(function (data) {
 
-// WordPress-style search is attempted first. If the site changes its search
-// route, this returns an empty array rather than fabricating results.
-function search(query, page, opts) {
-  var q = String(query || '').trim();
-  if (!q || (page && page > 1)) return Promise.resolve([]);
-  var url = SITE + '/?s=' + encodeURIComponent(q);
-  return _get(url, SITE + '/').then(function (html) {
-    return _cardItems(html);
-  }).catch(function () {
-    return [];
-  });
-}
+    var rows = [];
 
-function getDetail(url, opts) {
-  var target = String(url || '');
-  if (!/^https?:\/\//i.test(target)) target = _absolute(target);
-  return _get(target, SITE + '/').then(function (html) {
-    if (!html) {
-      return {
-        id: _episodeId(target) || target,
-        title: 'Anime-Waku',
-        url: target,
-        type: 'anime',
-        sourceId: SOURCE_ID,
-        episodes: []
-      };
+    function add(title, items) {
+      if (items && items.length) {
+        rows.push({
+          title: title,
+          items: items
+        });
+      }
     }
 
-    var title = (html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i) || [])[1]
-      || (html.match(/<meta\s+property=["']og:title["']\s+content=["']([^"']+)["']/i) || [])[1]
-      || 'Anime-Waku';
-    var cover = (html.match(/<meta\s+property=["']og:image["']\s+content=["']([^"']+)["']/i) || [])[1] || null;
-    var desc = (html.match(/<meta\s+name=["']description["']\s+content=["']([^"']*)["']/i) || [])[1] || '';
-    var eps = _episodeLinks(html);
+    add('อนิเมะล่าสุด', data[0]);
+    add('อนิเมะยอดนิยม', data[1]);
+    add('อัปเดตตอนล่าสุด', data[2]);
+    add('Action - ต่อสู้', data[3]);
+    add('Adventure - ผจญภัย', data[4]);
+    add('Comedy - ตลก', data[5]);
+    add('Fantasy - แฟนตาซี', data[6]);
+    add('Romance - โรแมนติก', data[7]);
+
+    return rows;
+  });
+}
+
+// --------------------------------------------------
+// SEARCH
+// --------------------------------------------------
+
+function search(query, page, opts) {
+  var q = String(query || '').trim();
+
+  if (!q) return Promise.resolve([]);
+  if (page && page > 1) return Promise.resolve([]);
+
+  return _get(SITE + '/?s=' + encodeURIComponent(q))
+    .then(function (html) {
+      return _cards(html);
+    });
+}
+
+// --------------------------------------------------
+// DETAIL
+// --------------------------------------------------
+
+function getDetail(url, opts) {
+  var detailUrl = String(url || '');
+
+  if (detailUrl.indexOf(SITE + '/') !== 0) {
+    return Promise.reject(new Error('Invalid Anime-Waku URL'));
+  }
+
+  return _get(detailUrl).then(function (html) {
+
+    if (!html) {
+      throw new Error('Cannot load anime detail');
+    }
+
+    var h1 = html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
+    var title = h1 ? _text(h1[1]) : 'Anime';
+
+    var image = html.match(/<img\b[^>]*>/i);
+    var cover = null;
+
+    if (image) {
+      cover = _absolute(
+        _attribute(image[0], 'data-src') ||
+        _attribute(image[0], 'src')
+      );
+    }
+
+    var desc = '';
+    var dm = html.match(
+      /class=["'][^"']*(?:description|synopsis)[^"']*["'][^>]*>([\s\S]*?)<\/div>/i
+    );
+
+    if (dm) desc = _text(dm[1]);
+
+    var episodes = [];
+    var seen = {};
+    var re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+    var m;
+
+    while ((m = re.exec(html)) !== null) {
+      var href = _attribute(m[1], 'href');
+
+      if (!href) continue;
+
+      href = _absolute(href);
+
+      if (href.indexOf(SITE + '/') !== 0) continue;
+      if (href.indexOf('/ep/') < 0) continue;
+      if (seen[href]) continue;
+
+      seen[href] = true;
+
+      var epTitle = _text(m[2]);
+
+      if (!epTitle) {
+        epTitle = 'Episode ' + (episodes.length + 1);
+      }
+
+      episodes.push({
+        id: href,
+        number: episodes.length + 1,
+        title: epTitle,
+        url: href
+      });
+    }
 
     return {
-      id: _episodeId(target) || target,
-      title: _decode(title),
-      englishTitle: _decode(title),
-      url: target,
-      cover: cover ? _absolute(cover) : null,
-      description: _decode(desc),
+      id: detailUrl,
+      title: title,
+      englishTitle: title,
+      url: detailUrl,
+      cover: cover,
+      description: desc,
+      episodes: episodes,
+      genres: [],
       type: 'anime',
-      sourceId: SOURCE_ID,
-      episodes: eps
-    };
-  }).catch(function () {
-    return {
-      id: _episodeId(target) || target,
-      title: 'Anime-Waku',
-      url: target,
-      type: 'anime',
-      sourceId: SOURCE_ID,
-      episodes: []
+      sourceId: SOURCE_ID
     };
   });
 }
+
+// --------------------------------------------------
+// EPISODES
+// --------------------------------------------------
 
 function getEpisodes(url, opts) {
-  return getDetail(url, opts).then(function (d) {
-    return d && Array.isArray(d.episodes) ? d.episodes : [];
+  return getDetail(url, opts).then(function (detail) {
+    return detail.episodes || [];
   });
-}
-
-// Playback is deliberately not implemented: the supplied page shows JW Player
-// and multiple server choices, but that does not establish authorization to
-// extract or resolve the underlying media URL. Add only a documented,
-// publisher-authorized playback API here.
-function getVideoSources(episodeUrl, fast) {
-  return Promise.resolve([]);
 }
