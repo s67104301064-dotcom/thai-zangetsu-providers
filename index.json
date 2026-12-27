@@ -1,12 +1,12 @@
 
 {
   "name": "Thai Zangetsu Providers",
-  "description": "Thai anime providers for Zangetsu",
+  "description": "Thai Anime Providers",
   "sources": [
     {
       "id": "anime-waku",
       "name": "Anime-Waku",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "type": "anime",
       "lang": "th",
       "file": "providers/anime-waku.js",
